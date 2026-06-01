@@ -15,15 +15,21 @@ param(
     [switch]$SkipD
 )
 
+# Ensure UTF8 output encoding for modern Unicode icons to prevent any rendering issues
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
 # ==============================================================
-#  BLOCK CHARACTERS (runtime-generated, no encoding issues)
-#  Cast to [string] so PowerShell allows string * int multiplication
+#  BLOCK & BULLET CHARACTERS
 # ==============================================================
-$script:BLK  = [string][char]0x2588   # Full block:  █
-$script:LITE = [string][char]0x2591   # Light shade: ░
-$script:LARR = [string][char]0x25B6   # Arrow:       ▶
-$script:TICK = [string][char]0x2714   # Check:       ✔
-$script:BULL = [string][char]0x25CF   # Bullet:      ●
+$script:BLK        = [string][char]0x2588   # Solid Block: █ (used for banners)
+$script:LITE       = [string][char]0x2591   # Light shade: ░
+$script:LARR       = [string][char]0x25B6   # Arrow:       ▶
+$script:TICK       = [string][char]0x2714   # Check:       ✔
+$script:BULL       = [string][char]0x25CF   # Bullet:      ●
+$script:BAR_FILL   = [string][char]0x25CF   # Filled:      ●
+$script:BAR_EMPTY  = [string][char]0x25CB   # Empty:       ○
+$script:LINE_CHAR  = [string][char]0x2501   # Heavy Line:  ━
+$script:LINE_LIGHT = [string][char]0x2500   # Light Line:  ─
 
 # ==============================================================
 #  COLOR HELPER
@@ -54,87 +60,103 @@ function PaintLine {
 }
 
 # ==============================================================
-#  ANIMATED PROGRESS BAR  (renders on a single line, in-place)
-#  Looks like: ████████████████░░░░░░░░  64%
+#  PADDING HELPER (Ensures perfect vertical alignment)
+# ==============================================================
+function Get-PaddedLabel {
+    param([string]$Label, [int]$TargetWidth = 32)
+    $clean = $Label
+    if ($clean.Length -lt $TargetWidth) {
+        return $clean + ("." * ($TargetWidth - $clean.Length))
+    }
+    return $clean.Substring(0, $TargetWidth)
+}
+
+# ==============================================================
+#  BULLET PROGRESS BAR (Single line execution)
 # ==============================================================
 function Write-AnimatedBar {
     param(
+        [string]$Prefix,
         [int]$Percent,
-        [int]$Width    = 40,
-        [string]$Label = ""
+        [int]$Width    = 20,
+        [string]$Status = ""
     )
     $fill  = [int](($Percent / 100) * $Width)
     $empty = $Width - $fill
-    $bar   = ($script:BLK * $fill) + ($script:LITE * $empty)
 
-    Write-Host "`r  " -NoNewline
+    Write-Host "`r$Prefix" -NoNewline
 
-    # Filled portion - cyan
+    # Filled - Cyan
     $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Cyan
-    Write-Host ($script:BLK * $fill) -NoNewline
+    Write-Host ($script:BAR_FILL * $fill) -NoNewline
 
-    # Empty portion - dark gray
+    # Empty - Dark Gray
     $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
-    Write-Host ($script:LITE * $empty) -NoNewline
-
-    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
-    Write-Host "  " -NoNewline
+    Write-Host ($script:BAR_EMPTY * $empty) -NoNewline
 
     # Percentage
     $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Yellow
-    Write-Host ("{0,3}%" -f $Percent) -NoNewline
+    Write-Host (" {0,3}%" -f $Percent) -NoNewline
 
-    # Optional label (spinner / status)
-    if ($Label) {
+    # Status / Info
+    if ($Status) {
         $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
-        Write-Host "  $Label" -NoNewline
+        Write-Host "  $Status" -NoNewline
     }
 
-    # Pad to erase leftover characters
-    Write-Host ("  " * 5) -NoNewline
+    # Clean trail characters
+    Write-Host (" " * 8) -NoNewline
     $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
 }
 
 # ==============================================================
-#  SPINNER (runs in a background runspace while work executes)
+#  SPINNER (Runs in background runspace)
 # ==============================================================
 function Start-Spinner {
-    param([int]$StepPct)
+    param(
+        [string]$Prefix,
+        [int]$StepPct,
+        [string]$FillChar,
+        [string]$EmptyChar
+    )
     $script:SpinnerActive = $true
 
-    # Pass everything as variables into the runspace (no $script: sharing)
     $rs = [runspacefactory]::CreateRunspace()
     $rs.Open()
-    $rs.SessionStateProxy.SetVariable('pct',    $StepPct)
-    $rs.SessionStateProxy.SetVariable('blk',    $script:BLK)   # already [string]
-    $rs.SessionStateProxy.SetVariable('lite',   $script:LITE)  # already [string]
-    $rs.SessionStateProxy.SetVariable('active', ([ref]$script:SpinnerActive))
+    $rs.SessionStateProxy.SetVariable('prefix',    $Prefix)
+    $rs.SessionStateProxy.SetVariable('pct',       $StepPct)
+    $rs.SessionStateProxy.SetVariable('fill',      $FillChar)
+    $rs.SessionStateProxy.SetVariable('empty',     $EmptyChar)
+    $rs.SessionStateProxy.SetVariable('active',    ([ref]$script:SpinnerActive))
 
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     [void]$ps.AddScript({
         $frames = @('|', '/', '-', '\')
         $dots   = @('   ', '.  ', '.. ', '...')
-        $width  = 40
-        $fill   = [int](($pct / 100) * $width)
-        $empty  = $width - $fill
+        $width  = 20
+        $fCount = [int](($pct / 100) * $width)
+        $eCount = $width - $fCount
         $i      = 0
 
         while ($active.Value) {
             $frame = $frames[$i % 4]
             $dot   = $dots[[int]($i / 2) % 4]
 
-            Write-Host "`r  " -NoNewline
+            Write-Host "`r$prefix" -NoNewline
+            
             $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Cyan
-            Write-Host ($blk * $fill) -NoNewline
+            Write-Host ($fill * $fCount) -NoNewline
+            
             $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
-            Write-Host ($lite * $empty) -NoNewline
-            $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
-            Write-Host '  ' -NoNewline
+            Write-Host ($empty * $eCount) -NoNewline
+            
             $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Yellow
-            Write-Host ("{0,3}%" -f $pct) -NoNewline
+            Write-Host (" {0,3}%" -f $pct) -NoNewline
+            
             $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
-            Write-Host "  $frame Cleaning$dot        " -NoNewline
+            Write-Host " | $frame Cleaning$dot       " -NoNewline
+            
             $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
             Start-Sleep -Milliseconds 90
             $i++
@@ -217,15 +239,15 @@ function Clear-FilesByPattern {
 function Write-Section {
     param([string]$Title, [string]$Color = 'Blue')
     Write-Host ""
-    PaintLine ("  " + ($script:BLK * 56)) $Color
+    PaintLine ("  " + ($script:LINE_CHAR * 56)) $Color
     Paint "  $($script:LARR) " $Color
     PaintLine $Title 'White'
-    PaintLine ("  " + ($script:BLK * 56)) $Color
+    PaintLine ("  " + ($script:LINE_CHAR * 56)) $Color
     Write-Host ""
 }
 
 # ==============================================================
-#  STEP RUNNER  (the core UI loop)
+#  STEP RUNNER (Single-line bullet tracker execution)
 # ==============================================================
 $global:VTG_Log = [System.Collections.Generic.List[string]]::new()
 
@@ -238,21 +260,16 @@ function Run-Step {
     )
 
     $stepPct = [int](($Step / $Total) * 100)
+    $padded  = Get-PaddedLabel -Label $Label -TargetWidth 30
+    $prefix  = "  [{0,2}/{1,2}] {2} " -f $Step, $Total, $padded
 
-    # --- Print step header ---
-    Write-Host ""
-    Paint   "  " "Gray"
-    Paint   "[$Step/$Total] " "DarkCyan"
-    PaintLine $Label "White"
+    # --- Render initial bar ---
+    Write-AnimatedBar -Prefix $prefix -Percent $stepPct -Width 20
 
-    # --- Show initial bar at step% ---
-    Write-AnimatedBar -Percent $stepPct -Width 40
-    Write-Host ""
+    # --- Start Spinner ---
+    Start-Spinner -Prefix $prefix -StepPct $stepPct -FillChar $script:BAR_FILL -EmptyChar $script:BAR_EMPTY
 
-    # --- Start spinner animation ---
-    Start-Spinner -StepPct $stepPct
-
-    # --- Run actual work ---
+    # --- Run work ---
     $result = [long]0
     try {
         $raw = & $Action
@@ -260,61 +277,60 @@ function Run-Step {
     }
     catch {}
 
-    # --- Stop spinner ---
+    # --- Stop Spinner ---
     Stop-Spinner
 
-    # --- Animate bar filling to 100% for this step ---
-    $barWidth = 40
+    # --- Animate Fill to 100% ---
+    $barWidth = 20
     $startFill = [int](($stepPct / 100) * $barWidth)
     for ($f = $startFill; $f -le $barWidth; $f++) {
         $pct  = [int](($f / $barWidth) * 100)
         $empt = $barWidth - $f
-        Write-Host "`r  " -NoNewline
+        Write-Host "`r$prefix" -NoNewline
         $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Green
-        Write-Host ($script:BLK * $f) -NoNewline
+        Write-Host ($script:BAR_FILL * $f) -NoNewline
         $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
-        Write-Host ($script:LITE * $empt) -NoNewline
+        Write-Host ($script:BAR_EMPTY * $empt) -NoNewline
         $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Yellow
-        Write-Host ("  {0,3}%  " -f 100) -NoNewline
+        Write-Host (" {0,3}%" -f 100) -NoNewline
         $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
-        Start-Sleep -Milliseconds 6
+        Start-Sleep -Milliseconds 12
     }
 
-    # --- Final done line ---
+    # --- Final Done Status ---
     $sizeStr = Format-Size $result
-    Write-Host ""
-    Paint   "  $($script:TICK) Done" "Green"
-    Paint   " -- Freed: " "Gray"
-    PaintLine $sizeStr "Cyan"
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Green
+    Write-Host " | $($script:TICK) Done " -NoNewline
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Cyan
+    Write-Host "($sizeStr)"
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
 
     $global:VTG_Log.Add("  [$Step/$Total] $Label => $sizeStr")
     return $result
 }
 
 # ==============================================================
-#  DRIVE BAR  (for disk usage display)
+#  DRIVE BAR (Disk usage display)
 # ==============================================================
 function Write-DriveBar {
     param([long]$Used, [long]$Total, [string]$Letter)
-    $width  = 36
+    $width  = 20
     $pct    = if ($Total -gt 0) { [int](($Used / $Total) * 100) } else { 0 }
     $fill   = [int](($pct / 100) * $width)
     $empty  = $width - $fill
 
-    # Color: green < 70%, yellow < 85%, red >= 85%
     $barColor = if ($pct -ge 85) { [ConsoleColor]::Red }
                 elseif ($pct -ge 70) { [ConsoleColor]::Yellow }
                 else { [ConsoleColor]::Cyan }
 
     Paint    "  Drive $Letter " "Cyan"
     $Host.UI.RawUI.ForegroundColor = $barColor
-    Write-Host ($script:BLK * $fill) -NoNewline
+    Write-Host ($script:BAR_FILL * $fill) -NoNewline
     $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
-    Write-Host ($script:LITE * $empty) -NoNewline
+    Write-Host ($script:BAR_EMPTY * $empty) -NoNewline
     $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Yellow
-    Write-Host ("  {0}%" -f $pct) -NoNewline
+    Write-Host (" {0,3}%  " -f $pct) -NoNewline
     $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
-    Write-Host "  " -NoNewline
     Paint (Format-Size ($Total - $Used)) "Green"
     Paint " free / " "Gray"
     PaintLine (Format-Size $Total) "Gray"
@@ -325,21 +341,21 @@ function Write-DriveBar {
 # ==============================================================
 Clear-Host
 Write-Host ""
-$line = $script:BLK * 58
+$line = $script:LINE_CHAR * 58
 PaintLine "  $line" "Blue"
-Paint     "  $($script:BLK)$($script:BLK)  " "Blue"
+Paint     "  $($script:LINE_CHAR)$($script:LINE_CHAR)  " "Blue"
 Paint     "VinTheGreat  " "Cyan"
 Paint     "CLEANDISK" "White"
 Paint     "  v1.0" "DarkCyan"
-PaintLine ("  " + " " * 22 + $script:BLK + $script:BLK) "Blue"
-Paint     "  $($script:BLK)$($script:BLK)  " "Blue"
+PaintLine ("  " + " " * 22 + $script:LINE_CHAR + $script:LINE_CHAR) "Blue"
+Paint     "  $($script:LINE_CHAR)$($script:LINE_CHAR)  " "Blue"
 Paint     "Windows Disk Cleaner  " "Gray"
 Paint     "C: & D:" "Cyan"
-PaintLine ("  " + " " * 20 + $script:BLK + $script:BLK) "Blue"
-Paint     "  $($script:BLK)$($script:BLK)  " "Blue"
+PaintLine ("  " + " " * 20 + $script:LINE_CHAR + $script:LINE_CHAR) "Blue"
+Paint     "  $($script:LINE_CHAR)$($script:LINE_CHAR)  " "Blue"
 Paint     "                                by " "Gray"
 Paint     "VinTheGreat" "Yellow"
-PaintLine ("  " + " " * 7 + $script:BLK + $script:BLK) "Blue"
+PaintLine ("  " + " " * 7 + $script:LINE_CHAR + $script:LINE_CHAR) "Blue"
 PaintLine "  $line" "Blue"
 Write-Host ""
 
@@ -407,7 +423,7 @@ Write-Section "DRIVE C  --  System Cleanup" "Blue"
 
 # 1. Windows Temp
 $step++
-$totalFreed += Run-Step $step $steps "Windows Temp Files  (C:\Windows\Temp)" {
+$totalFreed += Run-Step $step $steps "Windows Temp Files" {
     $sz = Get-FolderBytes "C:\Windows\Temp"
     Clear-Folder "C:\Windows\Temp"
     $sz
@@ -415,7 +431,7 @@ $totalFreed += Run-Step $step $steps "Windows Temp Files  (C:\Windows\Temp)" {
 
 # 2. User Temp
 $step++
-$totalFreed += Run-Step $step $steps "User Temp Files  ($env:TEMP)" {
+$totalFreed += Run-Step $step $steps "User Temp Files" {
     $sz = Get-FolderBytes $env:TEMP
     Clear-Folder $env:TEMP
     $sz
@@ -452,7 +468,7 @@ $totalFreed += Run-Step $step $steps "Mozilla Firefox Cache" {
 
 # 6. Windows Logs
 $step++
-$totalFreed += Run-Step $step $steps "Windows Log Files  (C:\Windows\Logs)" {
+$totalFreed += Run-Step $step $steps "Windows Log Files" {
     $sz = Get-FolderBytes "C:\Windows\Logs"
     Clear-FilesByPattern "C:\Windows\Logs" "*.log"
     $sz
@@ -469,7 +485,7 @@ $totalFreed += Run-Step $step $steps "Crash Dump Files" {
 
 # 8. Windows Error Reports
 $step++
-$totalFreed += Run-Step $step $steps "Windows Error Reports (WER)" {
+$totalFreed += Run-Step $step $steps "Windows Error Reports" {
     $p  = "C:\ProgramData\Microsoft\Windows\WER"
     $sz = Get-FolderBytes $p
     Clear-Folder $p
@@ -478,7 +494,7 @@ $totalFreed += Run-Step $step $steps "Windows Error Reports (WER)" {
 
 # 9. Recent Shortcuts
 $step++
-$totalFreed += Run-Step $step $steps "Recent Files Shortcuts" {
+$totalFreed += Run-Step $step $steps "Recent Shortcuts" {
     $p  = Join-Path $env:APPDATA "Microsoft\Windows\Recent"
     $sz = Get-FolderBytes $p
     Clear-Folder $p
@@ -487,7 +503,7 @@ $totalFreed += Run-Step $step $steps "Recent Files Shortcuts" {
 
 # 10. INetCache
 $step++
-$totalFreed += Run-Step $step $steps "Internet Cache (INetCache)" {
+$totalFreed += Run-Step $step $steps "Internet Cache" {
     $p  = Join-Path $env:LOCALAPPDATA "Microsoft\Windows\INetCache"
     $sz = Get-FolderBytes $p
     Clear-Folder $p
@@ -496,7 +512,7 @@ $totalFreed += Run-Step $step $steps "Internet Cache (INetCache)" {
 
 # 11. Recycle Bin C
 $step++
-$totalFreed += Run-Step $step $steps "Recycle Bin  --  Drive C" {
+$totalFreed += Run-Step $step $steps "Recycle Bin (Drive C)" {
     $sz = [long]0
     try {
         $shell = New-Object -ComObject Shell.Application
@@ -519,7 +535,7 @@ if (-not $SkipD) {
 
     # 12. *.tmp on D
     $step++
-    $totalFreed += Run-Step $step $steps "Temp Files (*.tmp) on Drive D" {
+    $totalFreed += Run-Step $step $steps "Temp Files (Drive D)" {
         $files = Get-ChildItem "D:\" -Filter "*.tmp" -Recurse -Force -ErrorAction SilentlyContinue |
                  Where-Object { -not $_.PSIsContainer -and ($_.FullName -notmatch "Adobe|APPS|Program") }
         $sz = [long]0
@@ -534,7 +550,7 @@ if (-not $SkipD) {
 
     # 13. .DS_Store + Recycle Bin D
     $step++
-    $totalFreed += Run-Step $step $steps "Mac leftovers (.DS_Store) + Recycle Bin D" {
+    $totalFreed += Run-Step $step $steps "Mac Leftovers (.DS_Store)" {
         $freed = [long]0
         $ds    = Get-ChildItem "D:\" -Filter ".DS_Store" -Recurse -Force -ErrorAction SilentlyContinue |
                  Where-Object { -not $_.PSIsContainer }
@@ -573,7 +589,7 @@ if (-not $SkipD) {
         if ($ans -eq 'y') {
             $steps++
             $step++
-            $totalFreed += Run-Step $step $steps "Gradle Build Cache (~/.gradle/caches)" {
+            $totalFreed += Run-Step $step $steps "Gradle Build Cache" {
                 $sz = Get-FolderBytes $gradlePath
                 Clear-Folder $gradlePath
                 $sz
@@ -586,7 +602,7 @@ if (-not $SkipD) {
 }
 
 # ==============================================================
-#  FINAL OVERALL PROGRESS BAR  (all steps done = 100%)
+#  FINAL OVERALL PROGRESS BAR
 # ==============================================================
 Write-Host ""
 Write-Host ""
@@ -595,7 +611,7 @@ PaintLine "  --------------------------------------------------------" "Green"
 Paint "  " "White"
 for ($f = 0; $f -le 56; $f++) {
     $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Green
-    Write-Host ($script:BLK) -NoNewline
+    Write-Host ($script:BULL) -NoNewline
     Start-Sleep -Milliseconds 8
 }
 Write-Host ""
