@@ -1,0 +1,7 @@
+# Jangan push log files ke GitHub
+logs/
+
+# File sementara
+scan_disk.ps1
+_cleanup_temp.bat
+*.tmp
