@@ -16,6 +16,16 @@ param(
 )
 
 # ==============================================================
+#  BLOCK CHARACTERS (runtime-generated, no encoding issues)
+#  Cast to [string] so PowerShell allows string * int multiplication
+# ==============================================================
+$script:BLK  = [string][char]0x2588   # Full block:  █
+$script:LITE = [string][char]0x2591   # Light shade: ░
+$script:LARR = [string][char]0x25B6   # Arrow:       ▶
+$script:TICK = [string][char]0x2714   # Check:       ✔
+$script:BULL = [string][char]0x25CF   # Bullet:      ●
+
+# ==============================================================
 #  COLOR HELPER
 # ==============================================================
 function Paint {
@@ -29,6 +39,7 @@ function Paint {
         Blue    = [ConsoleColor]::Blue
         Magenta = [ConsoleColor]::Magenta
         White   = [ConsoleColor]::White
+        DarkCyan = [ConsoleColor]::DarkCyan
     }
     $prev = $Host.UI.RawUI.ForegroundColor
     if ($map.ContainsKey($Color)) { $Host.UI.RawUI.ForegroundColor = $map[$Color] }
@@ -43,15 +54,107 @@ function PaintLine {
 }
 
 # ==============================================================
-#  PROGRESS BAR
+#  ANIMATED PROGRESS BAR  (renders on a single line, in-place)
+#  Looks like: ████████████████░░░░░░░░  64%
 # ==============================================================
-function Get-Bar {
-    param([long]$Step, [long]$Total, [int]$Width = 36)
-    $pct   = if ($Total -gt 0) { [int](($Step / $Total) * 100) } else { 100 }
-    $fill  = [int](($pct / 100) * $Width)
+function Write-AnimatedBar {
+    param(
+        [int]$Percent,
+        [int]$Width    = 40,
+        [string]$Label = ""
+    )
+    $fill  = [int](($Percent / 100) * $Width)
     $empty = $Width - $fill
-    $bar   = ("[" + ("#" * $fill) + ("-" * $empty) + "]")
-    return "$bar $pct%"
+    $bar   = ($script:BLK * $fill) + ($script:LITE * $empty)
+
+    Write-Host "`r  " -NoNewline
+
+    # Filled portion - cyan
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Cyan
+    Write-Host ($script:BLK * $fill) -NoNewline
+
+    # Empty portion - dark gray
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
+    Write-Host ($script:LITE * $empty) -NoNewline
+
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
+    Write-Host "  " -NoNewline
+
+    # Percentage
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Yellow
+    Write-Host ("{0,3}%" -f $Percent) -NoNewline
+
+    # Optional label (spinner / status)
+    if ($Label) {
+        $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
+        Write-Host "  $Label" -NoNewline
+    }
+
+    # Pad to erase leftover characters
+    Write-Host ("  " * 5) -NoNewline
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
+}
+
+# ==============================================================
+#  SPINNER (runs in a background runspace while work executes)
+# ==============================================================
+function Start-Spinner {
+    param([int]$StepPct)
+    $script:SpinnerActive = $true
+
+    # Pass everything as variables into the runspace (no $script: sharing)
+    $rs = [runspacefactory]::CreateRunspace()
+    $rs.Open()
+    $rs.SessionStateProxy.SetVariable('pct',    $StepPct)
+    $rs.SessionStateProxy.SetVariable('blk',    $script:BLK)   # already [string]
+    $rs.SessionStateProxy.SetVariable('lite',   $script:LITE)  # already [string]
+    $rs.SessionStateProxy.SetVariable('active', ([ref]$script:SpinnerActive))
+
+    $ps = [powershell]::Create()
+    $ps.Runspace = $rs
+    [void]$ps.AddScript({
+        $frames = @('|', '/', '-', '\')
+        $dots   = @('   ', '.  ', '.. ', '...')
+        $width  = 40
+        $fill   = [int](($pct / 100) * $width)
+        $empty  = $width - $fill
+        $i      = 0
+
+        while ($active.Value) {
+            $frame = $frames[$i % 4]
+            $dot   = $dots[[int]($i / 2) % 4]
+
+            Write-Host "`r  " -NoNewline
+            $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Cyan
+            Write-Host ($blk * $fill) -NoNewline
+            $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
+            Write-Host ($lite * $empty) -NoNewline
+            $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
+            Write-Host '  ' -NoNewline
+            $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Yellow
+            Write-Host ("{0,3}%" -f $pct) -NoNewline
+            $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
+            Write-Host "  $frame Cleaning$dot        " -NoNewline
+            $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
+            Start-Sleep -Milliseconds 90
+            $i++
+        }
+    })
+
+    $script:SpinnerPS     = $ps
+    $script:SpinnerRS     = $rs
+    $script:SpinnerHandle = $ps.BeginInvoke()
+}
+
+function Stop-Spinner {
+    $script:SpinnerActive = $false
+    Start-Sleep -Milliseconds 200
+    try {
+        $script:SpinnerPS.Stop()
+        $script:SpinnerRS.Close()
+        $script:SpinnerRS.Dispose()
+        $script:SpinnerPS.Dispose()
+    } catch {}
 }
 
 # ==============================================================
@@ -109,22 +212,21 @@ function Clear-FilesByPattern {
 }
 
 # ==============================================================
-#  UI HELPERS
+#  SECTION HEADER
 # ==============================================================
-function Write-Divider { PaintLine "  ----------------------------------------------------------" "Gray" }
-function Write-BoxTop  { PaintLine "  +----------------------------------------------------------+" "Blue" }
-function Write-BoxBot  { PaintLine "  +----------------------------------------------------------+" "Blue" }
-
 function Write-Section {
-    param([string]$Title)
+    param([string]$Title, [string]$Color = 'Blue')
     Write-Host ""
-    Write-BoxTop
-    Paint   "  | " "Blue"
-    PaintLine ">> $Title" "Cyan"
-    Write-BoxBot
+    PaintLine ("  " + ($script:BLK * 56)) $Color
+    Paint "  $($script:LARR) " $Color
+    PaintLine $Title 'White'
+    PaintLine ("  " + ($script:BLK * 56)) $Color
     Write-Host ""
 }
 
+# ==============================================================
+#  STEP RUNNER  (the core UI loop)
+# ==============================================================
 $global:VTG_Log = [System.Collections.Generic.List[string]]::new()
 
 function Run-Step {
@@ -135,14 +237,22 @@ function Run-Step {
         [scriptblock]$Action
     )
 
-    $bar = Get-Bar -Step $Step -Total $Total
-    Write-Host ""
-    Paint   "  [$Step/$Total] " "Gray"
-    PaintLine $Label "White"
-    Paint   "  " "White"
-    PaintLine $bar "Cyan"
-    Paint   "  >> Running..." "Yellow"
+    $stepPct = [int](($Step / $Total) * 100)
 
+    # --- Print step header ---
+    Write-Host ""
+    Paint   "  " "Gray"
+    Paint   "[$Step/$Total] " "DarkCyan"
+    PaintLine $Label "White"
+
+    # --- Show initial bar at step% ---
+    Write-AnimatedBar -Percent $stepPct -Width 40
+    Write-Host ""
+
+    # --- Start spinner animation ---
+    Start-Spinner -StepPct $stepPct
+
+    # --- Run actual work ---
     $result = [long]0
     try {
         $raw = & $Action
@@ -150,10 +260,31 @@ function Run-Step {
     }
     catch {}
 
+    # --- Stop spinner ---
+    Stop-Spinner
+
+    # --- Animate bar filling to 100% for this step ---
+    $barWidth = 40
+    $startFill = [int](($stepPct / 100) * $barWidth)
+    for ($f = $startFill; $f -le $barWidth; $f++) {
+        $pct  = [int](($f / $barWidth) * 100)
+        $empt = $barWidth - $f
+        Write-Host "`r  " -NoNewline
+        $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Green
+        Write-Host ($script:BLK * $f) -NoNewline
+        $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
+        Write-Host ($script:LITE * $empt) -NoNewline
+        $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Yellow
+        Write-Host ("  {0,3}%  " -f 100) -NoNewline
+        $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
+        Start-Sleep -Milliseconds 6
+    }
+
+    # --- Final done line ---
     $sizeStr = Format-Size $result
-    Write-Host "`r" -NoNewline
-    Paint   "  >> Done " "Green"
-    Paint   "-- Freed: " "White"
+    Write-Host ""
+    Paint   "  $($script:TICK) Done" "Green"
+    Paint   " -- Freed: " "Gray"
     PaintLine $sizeStr "Cyan"
 
     $global:VTG_Log.Add("  [$Step/$Total] $Label => $sizeStr")
@@ -161,15 +292,55 @@ function Run-Step {
 }
 
 # ==============================================================
+#  DRIVE BAR  (for disk usage display)
+# ==============================================================
+function Write-DriveBar {
+    param([long]$Used, [long]$Total, [string]$Letter)
+    $width  = 36
+    $pct    = if ($Total -gt 0) { [int](($Used / $Total) * 100) } else { 0 }
+    $fill   = [int](($pct / 100) * $width)
+    $empty  = $width - $fill
+
+    # Color: green < 70%, yellow < 85%, red >= 85%
+    $barColor = if ($pct -ge 85) { [ConsoleColor]::Red }
+                elseif ($pct -ge 70) { [ConsoleColor]::Yellow }
+                else { [ConsoleColor]::Cyan }
+
+    Paint    "  Drive $Letter " "Cyan"
+    $Host.UI.RawUI.ForegroundColor = $barColor
+    Write-Host ($script:BLK * $fill) -NoNewline
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::DarkGray
+    Write-Host ($script:LITE * $empty) -NoNewline
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Yellow
+    Write-Host ("  {0}%" -f $pct) -NoNewline
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::White
+    Write-Host "  " -NoNewline
+    Paint (Format-Size ($Total - $Used)) "Green"
+    Paint " free / " "Gray"
+    PaintLine (Format-Size $Total) "Gray"
+}
+
+# ==============================================================
 #  BANNER
 # ==============================================================
 Clear-Host
 Write-Host ""
-PaintLine "  +============================================================+" "Blue"
-Paint     "  |" "Blue"; PaintLine "     VinTheGreat  CLEANDISK  v1.0                          " "Cyan"; # no pipe needed
-Paint     "  |" "Blue"; PaintLine "     Windows Disk Cleaner - Drive C & D                   " "Gray"
-Paint     "  |" "Blue"; PaintLine "                                        by VinTheGreat     " "Gray"
-PaintLine "  +============================================================+" "Blue"
+$line = $script:BLK * 58
+PaintLine "  $line" "Blue"
+Paint     "  $($script:BLK)$($script:BLK)  " "Blue"
+Paint     "VinTheGreat  " "Cyan"
+Paint     "CLEANDISK" "White"
+Paint     "  v1.0" "DarkCyan"
+PaintLine ("  " + " " * 22 + $script:BLK + $script:BLK) "Blue"
+Paint     "  $($script:BLK)$($script:BLK)  " "Blue"
+Paint     "Windows Disk Cleaner  " "Gray"
+Paint     "C: & D:" "Cyan"
+PaintLine ("  " + " " * 20 + $script:BLK + $script:BLK) "Blue"
+Paint     "  $($script:BLK)$($script:BLK)  " "Blue"
+Paint     "                                by " "Gray"
+Paint     "VinTheGreat" "Yellow"
+PaintLine ("  " + " " * 7 + $script:BLK + $script:BLK) "Blue"
+PaintLine "  $line" "Blue"
 Write-Host ""
 
 # ==============================================================
@@ -179,53 +350,49 @@ $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIde
 $isAdmin   = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 if ($isAdmin) {
-    Paint   "  [OK] " "Green"
-    PaintLine "Running as Administrator - Full access granted." "White"
-}
-else {
-    Paint   "  [WARN] " "Yellow"
-    PaintLine "NOT running as Administrator." "White"
-    PaintLine "         Some system folders may be skipped." "Gray"
+    Paint   "  $($script:TICK) " "Green"
+    PaintLine "Running as Administrator  --  Full access granted." "White"
+} else {
+    Paint   "  ! " "Yellow"
+    PaintLine "NOT running as Administrator  --  some paths may be skipped." "Yellow"
 }
 
 if ($DryRun) {
     Write-Host ""
-    Paint   "  [DRY RUN] " "Yellow"
-    PaintLine "Simulation mode - no files will actually be deleted." "White"
+    Paint   "  [ " "Yellow"
+    Paint   "DRY RUN" "Yellow"
+    PaintLine " ]  Simulation only -- no files will be deleted." "Gray"
 }
 
 # ==============================================================
 #  DISK STATUS BEFORE
 # ==============================================================
 Write-Host ""
-Write-Divider
-PaintLine "  DISK STATUS BEFORE CLEANUP" "White"
-Write-Divider
+PaintLine "  --------------------------------------------------------" "DarkCyan"
+PaintLine "   DISK STATUS BEFORE CLEANUP" "White"
+PaintLine "  --------------------------------------------------------" "DarkCyan"
+Write-Host ""
 
 $drivesBefore = @{}
 foreach ($letter in @('C', 'D')) {
     $drv = Get-PSDrive $letter -ErrorAction SilentlyContinue
     if ($null -eq $drv) { continue }
-    $free         = [long]$drv.Free
-    $used         = [long]$drv.Used
-    $total        = $used + $free
+    $free  = [long]$drv.Free
+    $used  = [long]$drv.Used
+    $total = $used + $free
     $drivesBefore[$letter] = $free
-    $bar          = Get-Bar -Step $used -Total $total -Width 26
-    Paint   "  Drive $letter " "Cyan"
-    Paint   $bar "Cyan"
-    Paint   "  " "White"
-    Paint   (Format-Size $free) "Yellow"
-    Paint   " free / " "White"
-    PaintLine (Format-Size $total) "Gray"
+    Write-DriveBar -Used $used -Total $total -Letter $letter
 }
-Write-Divider
+
+Write-Host ""
+PaintLine "  --------------------------------------------------------" "DarkCyan"
 
 # ==============================================================
 #  CONFIRM
 # ==============================================================
 if (-not $Force -and -not $DryRun) {
     Write-Host ""
-    Paint "  >> Press ENTER to start, or Ctrl+C to cancel: " "Yellow"
+    Paint "  Press ENTER to start, or Ctrl+C to cancel ... " "Yellow"
     $null = Read-Host
 }
 
@@ -236,7 +403,7 @@ $steps      = 13
 # ==============================================================
 #  DRIVE C - CLEANUP
 # ==============================================================
-Write-Section "DRIVE C - System Cleanup"
+Write-Section "DRIVE C  --  System Cleanup" "Blue"
 
 # 1. Windows Temp
 $step++
@@ -329,7 +496,7 @@ $totalFreed += Run-Step $step $steps "Internet Cache (INetCache)" {
 
 # 11. Recycle Bin C
 $step++
-$totalFreed += Run-Step $step $steps "Recycle Bin - Drive C" {
+$totalFreed += Run-Step $step $steps "Recycle Bin  --  Drive C" {
     $sz = [long]0
     try {
         $shell = New-Object -ComObject Shell.Application
@@ -337,8 +504,7 @@ $totalFreed += Run-Step $step $steps "Recycle Bin - Drive C" {
         foreach ($item in $rb.Items()) {
             try { $sz += [long]$item.Size } catch {}
         }
-    }
-    catch {}
+    } catch {}
     if (-not $DryRun) {
         try { Clear-RecycleBin -DriveLetter C -Force -ErrorAction SilentlyContinue } catch {}
     }
@@ -349,7 +515,7 @@ $totalFreed += Run-Step $step $steps "Recycle Bin - Drive C" {
 #  DRIVE D - CLEANUP
 # ==============================================================
 if (-not $SkipD) {
-    Write-Section "DRIVE D - Data Cleanup"
+    Write-Section "DRIVE D  --  Data Cleanup" "Magenta"
 
     # 12. *.tmp on D
     $step++
@@ -387,18 +553,20 @@ if (-not $SkipD) {
         $gSizeStr = Format-Size $gSize
 
         Write-Host ""
-        PaintLine "  +-- OPTIONAL: Gradle Build Cache -------------------------+" "Magenta"
-        Paint     "  | " "Magenta"; PaintLine "Path    : $gradlePath" "White"
-        Paint     "  | " "Magenta"; Paint "Size    : " "White"; PaintLine $gSizeStr "Cyan"
-        Paint     "  | " "Magenta"; PaintLine "WARNING : Deleting forces re-download on next Android build." "Yellow"
-        PaintLine "  +---------------------------------------------------------+" "Magenta"
+        PaintLine "  --------------------------------------------------------" "Magenta"
+        Paint     "  " "Magenta"
+        Paint     "OPTIONAL " "Yellow"
+        PaintLine "Gradle Build Cache" "White"
+        Paint     "  Path : " "Gray"; PaintLine $gradlePath "DarkCyan"
+        Paint     "  Size : " "Gray"; PaintLine $gSizeStr "Cyan"
+        Paint     "  Warn : " "Gray"; PaintLine "Deleting forces re-download on next Android build." "Yellow"
+        PaintLine "  --------------------------------------------------------" "Magenta"
 
         $ans = 'n'
-        if ($Force) {
-            $ans = 'y'
-        }
+        if ($Force) { $ans = 'y' }
         else {
-            Paint "  >> Hapus Gradle Cache? [y/N]: " "Yellow"
+            Write-Host ""
+            Paint "  Hapus Gradle Cache? [y/N]: " "Yellow"
             $ans = (Read-Host).Trim().ToLower()
         }
 
@@ -410,25 +578,40 @@ if (-not $SkipD) {
                 Clear-Folder $gradlePath
                 $sz
             }
-        }
-        else {
-            Paint   "  [SKIP] " "Gray"
-            PaintLine "Gradle Cache dilewati." "Gray"
+        } else {
+            Paint   "  -- " "Gray"
+            PaintLine "Gradle Cache skipped." "Gray"
         }
     }
 }
 
 # ==============================================================
-#  SUMMARY
+#  FINAL OVERALL PROGRESS BAR  (all steps done = 100%)
 # ==============================================================
 Write-Host ""
-PaintLine "  +============================================================+" "Green"
-Paint     "  |" "Green"; PaintLine "              CLEANUP COMPLETE!                             " "Cyan"
-PaintLine "  +============================================================+" "Green"
+Write-Host ""
+PaintLine "  --------------------------------------------------------" "Green"
+
+Paint "  " "White"
+for ($f = 0; $f -le 56; $f++) {
+    $Host.UI.RawUI.ForegroundColor = [ConsoleColor]::Green
+    Write-Host ($script:BLK) -NoNewline
+    Start-Sleep -Milliseconds 8
+}
 Write-Host ""
 
-PaintLine "  DISK STATUS AFTER CLEANUP" "White"
-Write-Divider
+Paint     "  " "Green"
+Paint     "CLEANUP COMPLETE! " "Green"
+Paint     "-- Total freed: " "White"
+PaintLine (Format-Size $totalFreed) "Cyan"
+PaintLine "  --------------------------------------------------------" "Green"
+
+# ==============================================================
+#  DISK STATUS AFTER
+# ==============================================================
+Write-Host ""
+PaintLine "   DISK STATUS AFTER CLEANUP" "White"
+Write-Host ""
 
 foreach ($letter in @('C', 'D')) {
     $drv = Get-PSDrive $letter -ErrorAction SilentlyContinue
@@ -436,31 +619,21 @@ foreach ($letter in @('C', 'D')) {
     $free   = [long]$drv.Free
     $used   = [long]$drv.Used
     $total  = $used + $free
-    $bar    = Get-Bar -Step $used -Total $total -Width 26
-    $gained = if ($drivesBefore.ContainsKey($letter)) { $free - $drivesBefore[$letter] } else { [long]0 }
-
-    Paint   "  Drive $letter " "Cyan"
-    Paint   $bar "Cyan"
-    Paint   "  " "White"
-    Paint   (Format-Size $free) "Yellow"
-    Paint   " free" "White"
-    if ($gained -gt 0) {
-        Paint   " (+" "Green"
-        Paint   (Format-Size $gained) "Green"
-        Paint   " reclaimed)" "Green"
-    }
-    Write-Host ""
+    Write-DriveBar -Used $used -Total $total -Letter $letter
+    if ($drivesBefore.ContainsKey($letter)) {
+        $gained = $free - $drivesBefore[$letter]
+        if ($gained -gt 0) {
+            Paint   "          (+" "Green"
+            Paint   (Format-Size $gained) "Green"
+            PaintLine " reclaimed)" "Green"
+        } else { Write-Host "" }
+    } else { Write-Host "" }
 }
-
-Write-Divider
-Write-Host ""
-Paint   "  TOTAL FREED : " "White"
-PaintLine (Format-Size $totalFreed) "Cyan"
 
 if ($DryRun) {
     Write-Host ""
-    Paint   "  [DRY RUN] " "Yellow"
-    PaintLine "No actual files were deleted." "White"
+    Paint   "  [ DRY RUN ] " "Yellow"
+    PaintLine "No actual files were deleted." "Gray"
 }
 
 # ==============================================================
@@ -480,19 +653,18 @@ $logLines.Add("Admin     : $isAdmin")
 $logLines.Add("Total Freed : $(Format-Size $totalFreed)")
 $logLines.Add("")
 $logLines.Add("=== Steps ===")
-foreach ($line in $global:VTG_Log) { $logLines.Add($line) }
+foreach ($l in $global:VTG_Log) { $logLines.Add($l) }
 $logLines.Add("")
 $logLines.Add("=== Post Cleanup ===")
 $logLines.Add("Drive C Free : $(Format-Size ([long](Get-PSDrive C -ErrorAction SilentlyContinue).Free))")
 $logLines.Add("Drive D Free : $(Format-Size ([long](Get-PSDrive D -ErrorAction SilentlyContinue).Free))")
-
 $logLines | Out-File -FilePath $logFile -Encoding UTF8
 
 Write-Host ""
-Paint   "  Log saved : " "Gray"
-PaintLine $logFile "Blue"
+Paint   "  Log : " "Gray"
+PaintLine $logFile "DarkCyan"
 Write-Host ""
-Write-Divider
-PaintLine "                  by VinTheGreat - CleanDisk v1.0" "Gray"
-Write-Divider
+PaintLine "  --------------------------------------------------------" "DarkCyan"
+PaintLine "                  by VinTheGreat  --  CleanDisk v1.0" "Gray"
+PaintLine "  --------------------------------------------------------" "DarkCyan"
 Write-Host ""
