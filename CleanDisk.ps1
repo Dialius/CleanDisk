@@ -570,7 +570,25 @@ $totalFreed += Run-Step $step $steps "Go Build Cache" {
     $sz
 }
 
-# 17. Recycle Bin C
+# 17. Windows Update Downloads
+$step++
+$totalFreed += Run-Step $step $steps "Windows Update Downloads" {
+    $p = "C:\Windows\SoftwareDistribution\Download"
+    $sz = Get-FolderBytes $p
+    Clear-Folder $p
+    $sz
+}
+
+# 18. Windows Prefetch Cache
+$step++
+$totalFreed += Run-Step $step $steps "Windows Prefetch Cache" {
+    $p = "C:\Windows\Prefetch"
+    $sz = Get-FolderBytes $p
+    Clear-Folder $p
+    $sz
+}
+
+# 19. Recycle Bin C
 $step++
 $totalFreed += Run-Step $step $steps "Recycle Bin (Drive C)" {
     $sz = [long]0
@@ -593,7 +611,7 @@ $totalFreed += Run-Step $step $steps "Recycle Bin (Drive C)" {
 if (-not $SkipD) {
     Write-Section "DRIVE D  --  Data Cleanup" "Magenta"
 
-    # 12. *.tmp on D
+    # 20. *.tmp on D
     $step++
     $totalFreed += Run-Step $step $steps "Temp Files (Drive D)" {
         $files = Get-ChildItem "D:\" -Filter "*.tmp" -Recurse -Force -ErrorAction SilentlyContinue |
@@ -608,7 +626,7 @@ if (-not $SkipD) {
         $sz
     }
 
-    # 13. .DS_Store + Recycle Bin D
+    # 21. .DS_Store + Recycle Bin D
     $step++
     $totalFreed += Run-Step $step $steps "Mac Leftovers (.DS_Store)" {
         $freed = [long]0
