@@ -530,7 +530,47 @@ $totalFreed += Run-Step $step $steps "Discord Cache" {
     $sz
 }
 
-# 13. Recycle Bin C
+# 13. npm Cache
+$step++
+$totalFreed += Run-Step $step $steps "npm Cache" {
+    $p1 = Join-Path $env:APPDATA "npm-cache"
+    $p2 = Join-Path $env:USERPROFILE ".npm"
+    $sz = (Get-FolderBytes $p1) + (Get-FolderBytes $p2)
+    Clear-Folder $p1
+    Clear-Folder $p2
+    $sz
+}
+
+# 14. pip Cache
+$step++
+$totalFreed += Run-Step $step $steps "pip Cache" {
+    $p = Join-Path $env:LOCALAPPDATA "pip\Cache"
+    $sz = Get-FolderBytes $p
+    Clear-Folder $p
+    $sz
+}
+
+# 15. NuGet Cache
+$step++
+$totalFreed += Run-Step $step $steps "NuGet Cache" {
+    $p1 = Join-Path $env:LOCALAPPDATA "NuGet\v3-cache"
+    $p2 = Join-Path $env:USERPROFILE ".nuget\packages"
+    $sz = (Get-FolderBytes $p1) + (Get-FolderBytes $p2)
+    Clear-Folder $p1
+    Clear-Folder $p2
+    $sz
+}
+
+# 16. Go Build Cache
+$step++
+$totalFreed += Run-Step $step $steps "Go Build Cache" {
+    $p = Join-Path $env:LOCALAPPDATA "go-build"
+    $sz = Get-FolderBytes $p
+    Clear-Folder $p
+    $sz
+}
+
+# 17. Recycle Bin C
 $step++
 $totalFreed += Run-Step $step $steps "Recycle Bin (Drive C)" {
     $sz = [long]0
