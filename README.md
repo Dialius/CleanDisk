@@ -45,6 +45,14 @@ CleanDisk/
 | Windows Error Reports | `C:\ProgramData\Microsoft\Windows\WER` |
 | Recent File Shortcuts | `%APPDATA%\Microsoft\Windows\Recent` |
 | Internet Cache | `%LOCALAPPDATA%\Microsoft\Windows\INetCache` |
+| Spotify Cache | `%LOCALAPPDATA%\Spotify\Storage` |
+| Discord Cache | `%APPDATA%\discord\Cache` & `...\Code Cache` |
+| npm Cache | `%APPDATA%\npm-cache` & `~\.npm` |
+| pip Cache | `%LOCALAPPDATA%\pip\Cache` |
+| NuGet Cache | `%LOCALAPPDATA%\NuGet\v3-cache` & `~\.nuget\packages` |
+| Go Build Cache | `%LOCALAPPDATA%\go-build` |
+| Windows Update Downloads | `C:\Windows\SoftwareDistribution\Download` |
+| Windows Prefetch Cache | `C:\Windows\Prefetch` |
 | Recycle Bin C | Drive C Recycle Bin |
 
 ### Drive D (Data)
