@@ -414,7 +414,7 @@ if (-not $Force -and -not $DryRun) {
 
 $totalFreed = [long]0
 $step       = 0
-$steps      = 13
+$steps      = 21
 
 # ==============================================================
 #  DRIVE C - CLEANUP
@@ -510,7 +510,27 @@ $totalFreed += Run-Step $step $steps "Internet Cache" {
     $sz
 }
 
-# 11. Recycle Bin C
+# 11. Spotify Cache
+$step++
+$totalFreed += Run-Step $step $steps "Spotify Cache" {
+    $p = Join-Path $env:LOCALAPPDATA "Spotify\Storage"
+    $sz = Get-FolderBytes $p
+    Clear-Folder $p
+    $sz
+}
+
+# 12. Discord Cache
+$step++
+$totalFreed += Run-Step $step $steps "Discord Cache" {
+    $p1 = Join-Path $env:APPDATA "discord\Cache"
+    $p2 = Join-Path $env:APPDATA "discord\Code Cache"
+    $sz = (Get-FolderBytes $p1) + (Get-FolderBytes $p2)
+    Clear-Folder $p1
+    Clear-Folder $p2
+    $sz
+}
+
+# 13. Recycle Bin C
 $step++
 $totalFreed += Run-Step $step $steps "Recycle Bin (Drive C)" {
     $sz = [long]0
