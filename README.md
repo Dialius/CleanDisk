@@ -1,181 +1,84 @@
-# 🧹 CleanDisk — by VinTheGreat
+# VinTheGreat CleanDisk v2.0
 
-> **One-click Windows disk cleaner for Drive C & D**  
-> Built with PowerShell — shows real-time progress & colored output in the terminal.
+Windows disk cleaner and read-only disk auditor for Drive `C:` and Drive `D:`, built for Windows PowerShell 5.1 with zero external dependencies.
 
----
+## Quick Start
 
-## ⚡ Quick Start
+Double-click:
 
-**Double-click file ini:**
-```
+```text
 CleanDisk - VinTheGreat.bat
 ```
 
-Windows akan minta izin Administrator → klik **Yes** → cleanup berjalan otomatis.
+Windows prompts for Administrator access, opens a 92-column console, runs Standard Safe cleanup across Drive `C:` and Drive `D:`, and saves a log in `logs/`.
 
----
-
-## 📁 Struktur
-
-```
-CleanDisk/
-│
-├── CleanDisk - VinTheGreat.bat   ← Double-click ini untuk jalankan
-├── CleanDisk.ps1                 ← Script utama (jangan dihapus)
-│
-└── logs/
-    └── CleanupLog_YYYYMMDD_HHmm.txt   ← Log otomatis setelah cleanup
-```
-
----
-
-## 🗑️ Apa yang Dibersihkan
-
-### Drive C (System)
-| Target | Lokasi |
-|--------|--------|
-| Windows Temp Files | `C:\Windows\Temp` |
-| User Temp Files | `%TEMP%` |
-| Google Chrome Cache | `%LOCALAPPDATA%\Google\Chrome\...\Cache` |
-| Microsoft Edge Cache | `%LOCALAPPDATA%\Microsoft\Edge\...\Cache` |
-| Mozilla Firefox Cache | `%LOCALAPPDATA%\Mozilla\Firefox\Profiles\*\cache2` |
-| Windows Log Files | `C:\Windows\Logs\*.log` |
-| Crash Dump Files | `%LOCALAPPDATA%\CrashDumps` |
-| Windows Error Reports | `C:\ProgramData\Microsoft\Windows\WER` |
-| Recent File Shortcuts | `%APPDATA%\Microsoft\Windows\Recent` |
-| Internet Cache | `%LOCALAPPDATA%\Microsoft\Windows\INetCache` |
-| Spotify Cache | `%LOCALAPPDATA%\Spotify\Storage` |
-| Discord Cache | `%APPDATA%\discord\Cache` & `...\Code Cache` |
-| npm Cache | `%APPDATA%\npm-cache` & `~\.npm` |
-| pip Cache | `%LOCALAPPDATA%\pip\Cache` |
-| NuGet Cache | `%LOCALAPPDATA%\NuGet\v3-cache` & `~\.nuget\packages` |
-| Go Build Cache | `%LOCALAPPDATA%\go-build` |
-| Windows Update Downloads | `C:\Windows\SoftwareDistribution\Download` |
-| Windows Prefetch Cache | `C:\Windows\Prefetch` |
-| Recycle Bin C | Drive C Recycle Bin |
-
-### Drive D (Data)
-| Target | Keterangan |
-|--------|------------|
-| `*.tmp` files | Semua file temp (kecuali folder software) |
-| `.DS_Store` files | Sisa file dari macOS |
-| Recycle Bin D | Drive D Recycle Bin |
-
-### Opsional (tanya dulu)
-| Target | Keterangan |
-|--------|------------|
-| Gradle Cache | `~\.gradle\caches` — hapus jika tidak aktif Android dev |
-
----
-
-## 🚀 Mode Penggunaan
-
-Bisa juga dijalankan manual lewat PowerShell:
+## CLI Modes
 
 ```powershell
-# Normal — minta konfirmasi sebelum mulai
+# Standard Safe cleanup (asks confirmation, then offers optional Deep Clean)
 .\CleanDisk.ps1
 
-# Simulasi saja — tidak ada file yang dihapus
-.\CleanDisk.ps1 -DryRun
+# Simulate without deleting files
+.\CleanDisk.ps1 -DryRun -Force
 
-# Otomatis — skip semua konfirmasi
-.\CleanDisk.ps1 -Force
+# Read-only disk health and bloat audit (Safe + Deep estimate, node_modules, large files)
+.\CleanDisk.ps1 -Scan
 
-# Hanya bersihkan Drive C saja
+# Include opt-in Deep targets (Gradle, Puppeteer, old backups, .next/Android builds, MongoDB log)
+.\CleanDisk.ps1 -Deep
+
+# Run specific categories only (System, Browsers, Dev, Apps, DriveD, Deep)
+.\CleanDisk.ps1 -Category Browsers,Dev
+
+# Clean Drive C only
 .\CleanDisk.ps1 -SkipD
 
-# Kombinasi
-.\CleanDisk.ps1 -DryRun -Force
+# Include Windows WinSxS component store cleanup (requires Administrator)
+.\CleanDisk.ps1 -OptimizeWindows
+
+# Run built-in path safety guardrail self-check
+.\CleanDisk.ps1 -SelfTest
 ```
 
----
+## What Gets Cleaned
 
-## 🖥️ Tampilan Terminal
+### Standard Safe (Default)
 
+| Category | Targets |
+|---|---|
+| **System (C:)** | Windows Temp, User Temp, Windows Logs (`*.log`), Crash Dumps & Minidumps, Windows Error Reports, Recent Shortcuts, Internet Cache, Windows Update Downloads, Prefetch, Explorer Thumbnails, GPU Shader Caches (Intel/DirectX/NVIDIA/AMD), Recycle Bin C |
+| **Browsers (C:)** | Chrome (all profiles: Cache, Code Cache, GPU/Dawn caches, Service Worker, Shared Dictionary, `component_crx_cache`), Edge (all profiles + root shader caches), Firefox (`cache2`), Antigravity Browser Profile caches |
+| **Dev & IDE (C:)** | IDE/Electron caches (`Antigravity`, `Antigravity IDE`, `Code`, `Kiro`, `Claude`, `Cursor`: Cache, Code Cache, GPUCache, CachedData, CachedExtensionVSIXs, Crashpad, logs, Partition caches), npm, Bun, pip & uv, NuGet, Go build cache, Android Studio crash dumps |
+| **Apps (C:)** | Updater installers (`antigravity-updater`, `orca-updater`, `app_shell_cache_*`), Figma, Postman, Stockbit WebView, WhatsApp WebView, Discord cache/logs/`*.nupkg`, Spotify Storage, TikTok LIVE Studio, Zoom downloads/logs, UnityHub, Adobe telemetry (`com.adobe.dunamis`), MetaQuotes MT5 temp & tester cache |
+| **Drive D** | Telegram Desktop media cache (`tdata\user_data\cache`), `*.tmp` files (excluding software/Git dirs), `D:\WUDownloadCache`, `.DS_Store`, Recycle Bin D |
+
+### Deep Clean (Opt-In via `-Deep` or Interactive Prompt)
+
+- Gradle caches (`~\.gradle\caches` and `D:\Android_Data\.gradle\caches`)
+- Headless browser downloads (`~\.cache\puppeteer`, `~\.agent-browser\browsers`)
+- Legacy Antigravity backup (`~\.gemini\antigravity-backup`) and `browser_recordings`
+- Project build folders on Drive `D:` (`.next` and Android `app\build` outside `D:\APPS`)
+- Oversized MongoDB log (`D:\APPS\MongoDB\log\mongod.log` when >= 10 MB and unlocked)
+
+## Safety Boundaries
+
+CleanDisk routes every deletion through `Test-SafeDeletePath` and skips NTFS reparse points/junctions. It never auto-deletes:
+- OS directories (`C:\Windows`, `C:\Windows\System32`, `Program Files`)
+- IDE user settings, extensions, or `WebStorage` / `IndexedDB` login state
+- Browser cookies, history, passwords, or extensions
+- MT5 historical `bases` and `MQL5` scripts, or FlowDesk trading data
+- User documents, `.git` folders, databases, or app-bundled `node_modules` inside `D:\APPS`
+
+## Repository Structure
+
+```text
+d:\CleanDisk\
+├── CleanDisk - VinTheGreat.bat    Auto-elevating launcher
+├── CleanDisk.ps1                  Main engine, registry, scanner, and terminal UI
+├── PRD.md                         Product requirements (source of truth)
+├── DESIGN.md                      Terminal UI spec (Tactical Minimal)
+├── AGENTS.md                      Guide for AI coding agents
+├── CHECKPOINT.md                  Audit snapshot and milestone tracker
+├── archive\                       Legacy one-off scripts from June 2026
+└── logs\                          Per-run UTF-8 cleanup logs
 ```
-  +============================================================+
-  |     VinTheGreat  CLEANDISK  v1.0                          |
-  |     Windows Disk Cleaner - Drive C & D                    |
-  |                                        by VinTheGreat      |
-  +============================================================+
-
-  [OK] Running as Administrator - Full access granted.
-
-  ----------------------------------------------------------
-  DISK STATUS BEFORE CLEANUP
-  ----------------------------------------------------------
-  Drive C [########################--] 94%  6.10 GB free / 100.35 GB total
-  Drive D [######################----] 85%  19.75 GB free / 136.15 GB total
-  ----------------------------------------------------------
-
-  +----------------------------------------------------------+
-  | >> DRIVE C - System Cleanup
-  +----------------------------------------------------------+
-
-  [1/13] Windows Temp Files  (C:\Windows\Temp)
-  [###---------------------------------] 8%
-  >> Done -- Freed: 21.91 MB
-
-  [2/13] User Temp Files
-  [#####-------------------------------] 15%
-  >> Done -- Freed: 184.72 MB
-
-  ...
-
-  +============================================================+
-  |              CLEANUP COMPLETE!                             |
-  +============================================================+
-
-  Drive C [######################----] 89%  8.50 GB free (+1.4 GB reclaimed)
-  Drive D [####################------] 83%  21.00 GB free (+1.25 GB reclaimed)
-
-  TOTAL FREED : 3.38 GB
-
-  Log saved : D:\CleanDisk\logs\CleanupLog_20260601_1156.txt
-
-  ----------------------------------------------------------
-                  by VinTheGreat - CleanDisk v1.0
-  ----------------------------------------------------------
-```
-
----
-
-## 🛡️ Keamanan
-
-Script ini **TIDAK** menyentuh:
-- ❌ File sistem Windows yang aktif
-- ❌ `Program Files` / `Program Files (x86)`
-- ❌ Dokumen, foto, video milik user
-- ❌ File Git (`.git/`)
-- ❌ Database project (`.db`, `.sqlite`)
-- ❌ APK / build output project
-- ❌ `node_modules` milik software aktif (Adobe, dll)
-
----
-
-## 📋 Requirement
-
-- Windows 10 / 11
-- PowerShell 5.1+ (sudah terinstall di Windows)
-- Dijalankan sebagai **Administrator** (otomatis via `.bat`)
-
----
-
-## 📝 Log
-
-Setiap kali dijalankan, log disimpan otomatis di:
-```
-D:\CleanDisk\logs\CleanupLog_YYYYMMDD_HHmm.txt
-```
-
-Berisi: tanggal, mode, total freed, detail per step, dan status disk setelah cleanup.
-
----
-
-<div align="center">
-
-**Made with ❤️ by VinTheGreat**
-
-</div>
